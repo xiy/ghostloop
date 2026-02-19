@@ -1,0 +1,5 @@
+{
+  "_comment": "Minimal GhostLoop config — single backend, defaults for everything else.",
+  "system_prompt_file": "PROMPT.md",
+  "backends": "claude"
+}

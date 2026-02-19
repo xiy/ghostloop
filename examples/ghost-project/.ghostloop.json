@@ -1,0 +1,17 @@
+{
+  "_comment": "GhostLoop config for the Ghost shell project (github.com/haha-systems/ghost).",
+  "system_prompt_file": "ghost_build_prompt.txt",
+  "include_dirs": ["src", "docs", "specs"],
+  "backends": "codex,claude,gemini",
+  "memory_namespace_prefix": "haha-systems/ghost",
+  "max_file_lines": 220,
+  "max_total_snapshot_kb": 768,
+  "sleep_seconds": 20,
+  "models": {
+    "codex":  "gpt-5.2-codex",
+    "claude": "claude-opus-4-6",
+    "gemini": "gemini-3-pro-preview",
+    "openai": "gpt-4o",
+    "ollama": "llama3.2"
+  }
+}

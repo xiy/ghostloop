@@ -1,0 +1,49 @@
+{
+  "_comment": "GhostLoop config. Copy to .ghostloop.json and customize. All fields optional.",
+
+  // Path to the system prompt file.
+  // Relative paths are resolved against the project root.
+  // Default: PROMPT.md
+  "system_prompt_file": "PROMPT.md",
+
+  // Directories to include in the repo snapshot sent to the AI.
+  // Default: ["src"]
+  "include_dirs": ["src", "tests", "docs"],
+
+  // Comma-separated list of backends to try in order.
+  // Available: codex, claude, gemini, openai, aider, ollama, custom
+  // Default: "claude"
+  "backends": "claude,codex,gemini",
+
+  // Memory namespace prefix for MCP shared-memory server.
+  // If omitted, auto-detected from git remote origin (org/repo).
+  // Default: auto-detected
+  "memory_namespace_prefix": "myorg/myrepo",
+
+  // Seconds to sleep between successful iterations.
+  // Default: 20
+  "sleep_seconds": 20,
+
+  // Maximum lines to include per file in the snapshot.
+  // Default: 220
+  "max_file_lines": 220,
+
+  // Maximum snapshot size in kilobytes (truncated if exceeded).
+  // Default: 768
+  "max_total_snapshot_kb": 768,
+
+  // Per-backend model overrides.
+  "models": {
+    "codex":  "gpt-5.2-codex",
+    "claude": "claude-opus-4-6",
+    "gemini": "gemini-2.0-flash",
+    "openai": "gpt-4o",
+    "ollama": "llama3.2"
+  },
+
+  // Path to an executable script used as the "custom" backend.
+  // The prompt is piped to its stdin; response is read from stdout.
+  // Relative paths are resolved against the project root.
+  // Default: (none)
+  "custom_script": "./scripts/my_ai_backend.sh"
+}
