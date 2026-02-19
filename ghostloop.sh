@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -u -o pipefail
 
-# GhostLoop (Codex-first, 24/7 friendly)
+# GhostLoop — a continuous AI development loop
 #
 # Goals:
-# - Prefer Codex for each iteration.
+# - Drive build iteration via one or more AI backends.
 # - Detect usage/rate-limit signals and cool down that provider.
-# - Fall back to Claude CLI and Gemini CLI in non-interactive modes.
+# - Fall back through configured backends in non-interactive modes.
 # - Run indefinitely (or for N iterations) with persistent state.
+# - Load per-project config from .ghostloop.json when present.
 
 ROOT=${ROOT:-"."}
 ROOT="$(cd "$ROOT" && pwd)"
@@ -16,21 +17,24 @@ ITERATIONS=${1:-0} # 0 = run forever
 SLEEP_SECONDS=${SLEEP_SECONDS:-20}
 NO_PROVIDER_SLEEP_SECONDS=${NO_PROVIDER_SLEEP_SECONDS:-60}
 
-SYSTEM_PROMPT_FILE=${SYSTEM_PROMPT_FILE:-"$ROOT/ghost_build_prompt.txt"}
+SYSTEM_PROMPT_FILE=${SYSTEM_PROMPT_FILE:-"$ROOT/PROMPT.md"}
 OUT_DIR=${OUT_DIR:-"$ROOT/out/ghostloop"}
 STATE_DIR=${STATE_DIR:-"$OUT_DIR/state"}
 LOG_DIR=${LOG_DIR:-"$OUT_DIR/logs"}
 
-BACKENDS=${BACKENDS:-"codex,claude,gemini"}
+BACKENDS=${BACKENDS:-"claude"}
 
 MAX_FILE_LINES=${MAX_FILE_LINES:-220}
 MAX_TOTAL_SNAPSHOT_KB=${MAX_TOTAL_SNAPSHOT_KB:-768}
-INCLUDE_DIRS=${INCLUDE_DIRS:-"src docs specs"}
+INCLUDE_DIRS=${INCLUDE_DIRS:-"src"}
 
-# Default provider models (override via env as needed)
+# Default provider models (override via env or .ghostloop.json)
 CODEX_MODEL=${CODEX_MODEL:-"gpt-5.2-codex"}
 CLAUDE_MODEL=${CLAUDE_MODEL:-"claude-opus-4-6"}
-GEMINI_MODEL=${GEMINI_MODEL:-"gemini-3-pro-preview"}
+GEMINI_MODEL=${GEMINI_MODEL:-"gemini-2.0-flash"}
+OPENAI_MODEL=${OPENAI_MODEL:-"gpt-4o"}
+OLLAMA_MODEL=${OLLAMA_MODEL:-"llama3.2"}
+CUSTOM_SCRIPT=${CUSTOM_SCRIPT:-""}
 
 # Provider behavior flags
 CODEX_FULL_AUTO="0"
@@ -42,6 +46,9 @@ GEMINI_YOLO="1"
 CODEX_MAX_CALLS_PER_DAY=${CODEX_MAX_CALLS_PER_DAY:-0}
 CLAUDE_MAX_CALLS_PER_DAY=${CLAUDE_MAX_CALLS_PER_DAY:-0}
 GEMINI_MAX_CALLS_PER_DAY=${GEMINI_MAX_CALLS_PER_DAY:-0}
+OPENAI_MAX_CALLS_PER_DAY=${OPENAI_MAX_CALLS_PER_DAY:-0}
+OLLAMA_MAX_CALLS_PER_DAY=${OLLAMA_MAX_CALLS_PER_DAY:-0}
+CUSTOM_MAX_CALLS_PER_DAY=${CUSTOM_MAX_CALLS_PER_DAY:-0}
 
 # Cooldowns (seconds)
 DEFAULT_LIMIT_COOLDOWN_SECONDS=${DEFAULT_LIMIT_COOLDOWN_SECONDS:-1800}
@@ -57,7 +64,7 @@ DRY_RUN=${DRY_RUN:-0}
 # Memory-aware prompt controls
 MEMORY_AWARE_PROMPT=${MEMORY_AWARE_PROMPT:-1}
 MEMORY_SERVER_NAME=${MEMORY_SERVER_NAME:-"shared-memory"}
-MEMORY_NAMESPACE_PREFIX=${MEMORY_NAMESPACE_PREFIX:-"acme/ghost"}
+MEMORY_NAMESPACE_PREFIX=${MEMORY_NAMESPACE_PREFIX:-""}
 MEMORY_NAMESPACE=${MEMORY_NAMESPACE:-""}
 MEMORY_TOKEN_BUDGET=${MEMORY_TOKEN_BUDGET:-450}
 
@@ -65,16 +72,28 @@ MEMORY_TOKEN_BUDGET=${MEMORY_TOKEN_BUDGET:-450}
 ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 epoch() { date +%s; }
 
+auto_detect_namespace_prefix() {
+  local remote url org repo
+  remote="$(cd "$ROOT" && git remote get-url origin 2>/dev/null || true)"
+  if [ -z "$remote" ]; then echo "local/$(basename "$ROOT")"; return; fi
+  url="${remote%.git}"; url="${url##*@}"; url="${url#*://}"; url="${url/://}"
+  org="$(echo "$url" | awk -F/ '{print $(NF-1)}')"
+  repo="$(echo "$url" | awk -F/ '{print $NF}')"
+  if [ -n "$org" ] && [ -n "$repo" ]; then echo "$org/$repo"
+  else echo "local/$(basename "$ROOT")"; fi
+}
+
 default_memory_namespace() {
   if [ -n "$MEMORY_NAMESPACE" ]; then
     echo "$MEMORY_NAMESPACE"
     return
   fi
-  local branch
+  local prefix branch
+  prefix="${MEMORY_NAMESPACE_PREFIX:-"$(auto_detect_namespace_prefix)"}"
   branch="$(cd "$ROOT" && git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
   branch="${branch:-main}"
   branch="$(echo "$branch" | tr " " "-" | tr -cd "[:alnum:]_./-")"
-  echo "$MEMORY_NAMESPACE_PREFIX/$branch/build-loop"
+  echo "$prefix/$branch/build-loop"
 }
 
 log() {
@@ -93,6 +112,10 @@ provider_exists() {
     codex) command -v codex >/dev/null 2>&1 ;;
     claude) command -v claude >/dev/null 2>&1 ;;
     gemini) command -v gemini >/dev/null 2>&1 ;;
+    openai) command -v llm >/dev/null 2>&1 || [ -n "${OPENAI_API_KEY:-}" ] ;;
+    aider) command -v aider >/dev/null 2>&1 ;;
+    ollama) command -v ollama >/dev/null 2>&1 ;;
+    custom) [ -n "$CUSTOM_SCRIPT" ] && [ -x "$CUSTOM_SCRIPT" ] ;;
     *) return 1 ;;
   esac
 }
@@ -142,6 +165,10 @@ provider_daily_cap() {
     codex) echo "$CODEX_MAX_CALLS_PER_DAY" ;;
     claude) echo "$CLAUDE_MAX_CALLS_PER_DAY" ;;
     gemini) echo "$GEMINI_MAX_CALLS_PER_DAY" ;;
+    openai) echo "$OPENAI_MAX_CALLS_PER_DAY" ;;
+    aider) echo "0" ;;
+    ollama) echo "$OLLAMA_MAX_CALLS_PER_DAY" ;;
+    custom) echo "$CUSTOM_MAX_CALLS_PER_DAY" ;;
     *) echo "0" ;;
   esac
 }
